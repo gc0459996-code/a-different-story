@@ -102,6 +102,7 @@ async function run(browser, base, name, viewport) {
 const mockDb = (siteContent = []) => ({
   profiles: [
     { id: "u-admin", email: "admin@test.local", full_name: "Test Admin", role: "admin", permissions: [], created_at: "2026-01-01T00:00:00Z" },
+    { id: "u-dev", email: "dev@test.local", full_name: "Test Developer", role: "developer", permissions: [], created_at: "2026-01-01T00:00:00Z" },
     { id: "u-staff", email: "staff@test.local", full_name: "Test Staff", role: "staff", permissions: ["classes", "students", "payments", "messages"], created_at: "2026-01-01T00:00:00Z" }
   ],
   classes: [
@@ -155,13 +156,23 @@ async function siteEditorRun(browser, base, name, viewport) {
   // Staff who aren't admins don't get the Edit site page.
   ({ page, errors } = await mockPage(browser, base, viewport, mockDb()));
   await logIn(page, "staff@test.local", viewport);
-  check(!(await page.isVisible("#acctEditSite")), "Edit site button hidden from non-admin staff");
+  check(!(await page.isVisible("#acctEditSite")), "Edit site button hidden from office staff");
+  await page.close();
+
+  // Developers can edit the site too.
+  ({ page, errors } = await mockPage(browser, base, viewport, mockDb()));
+  await logIn(page, "dev@test.local", viewport);
+  check(await page.isVisible("#acctEditSite"), "Edit site button shows for a developer");
+  await page.click("#acctEditSite");
+  check(await page.isVisible("#liveBar") && await page.$$eval("[data-site][contenteditable]", (e) => e.length > 0), "a developer can edit on the page");
+  check(!(await page.$("#addStaffBtn")), "a developer without the accounts permission can't add accounts");
   await page.close();
 
   // An admin edits and saves, and the page updates right away.
   ({ page, errors } = await mockPage(browser, base, viewport, mockDb()));
   await logIn(page, "admin@test.local", viewport);
   check(await page.isVisible("#acctEditSite"), "Edit site button shows for an admin");
+  check(await page.$eval('#editUserForm select[name=role]', (s) => [...s.options].some((o) => o.value === "developer" && o.textContent === "Developer")), "Developer is a role admins can give");
   await page.click("#acctEditSite");
   await page.click("#liveMore");
   await page.waitForSelector("#acctSite form[data-card=hero]");
