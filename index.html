@@ -1024,6 +1024,7 @@ body.live-edit{padding-bottom:150px}
       <option value="student">Student</option>
       <option value="instructor">Instructor</option>
       <option value="staff">Office staff</option>
+      <option value="developer">Developer</option>
       <option value="admin">Admin</option>
     </select></label>
     <fieldset class="perms" id="editPerms">
@@ -1333,7 +1334,7 @@ loginForm.addEventListener("submit",async e=>{
 function openAcct(admin){
   acct.hidden=false;document.body.style.overflow="hidden";acct.scrollTop=0;
   acctStudent.hidden=admin;acctAdmin.hidden=!admin;acctMessages.hidden=true;acctSite.hidden=true;
-  acctEditSite.hidden=!(admin&&sb&&roleOf(profile)==="admin");acctEditSite.textContent="Edit site";
+  acctEditSite.hidden=!(admin&&sb&&canEditSite());acctEditSite.textContent="Edit site";
   if(typeof stopChat==="function"&&sb)stopChat();
   acctView=admin?"admin":"student";
   acct.classList.toggle("student-bg",!admin);acct.classList.toggle("admin-bg",admin);
@@ -1369,13 +1370,15 @@ async function loadAccount(open){
   if(open)showAcct(isStaff());
 }
 // Roles and permissions
-const ROLE_LABEL={student:"Student",instructor:"Instructor",staff:"Office staff",admin:"Admin"};
+const ROLE_LABEL={student:"Student",instructor:"Instructor",staff:"Office staff",developer:"Developer",admin:"Admin"};
 const PERM_LABEL={classes:"Manage classes",students:"Attendance, tests & certificates",payments:"Payments",accounts:"Add & edit accounts",messages:"Message students"};
-const ROLE_PRESET={student:[],instructor:["students","messages"],staff:["classes","students","payments","messages"],admin:["classes","students","payments","accounts","messages"]};
+const ROLE_PRESET={student:[],instructor:["students","messages"],staff:["classes","students","payments","messages"],developer:[],admin:["classes","students","payments","accounts","messages"]};
 const roleOf=u=>u?.role||(u?.is_admin?"admin":"student");
 const permsOf=u=>roleOf(u)==="admin"?ROLE_PRESET.admin:roleOf(u)==="student"?[]:(u?.permissions||[]);
 const isStaff=()=>roleOf(profile)!=="student";
 const can=p=>permsOf(profile).includes(p);
+// Only admins and developers can edit the website itself (the database enforces this too).
+const canEditSite=()=>["admin","developer"].includes(roleOf(profile));
 async function showAcct(admin){
   if(!sb){showDemo(admin);return}
   document.querySelector(".acct-demo").hidden=true;
@@ -1514,7 +1517,7 @@ function syncRole(preset){
   const fixed=r==="student"||r==="admin";
   if(fixed)permBoxes.forEach(b=>b.checked=ROLE_PRESET[r].includes(b.value));
   permBoxes.forEach(b=>b.disabled=fixed);
-  document.getElementById("permHint").textContent=r==="admin"?"Admins can do everything.":r==="student"?"Students only see their own class.":"Tick what this person is allowed to do.";
+  document.getElementById("permHint").textContent=r==="admin"?"Admins can do everything.":r==="student"?"Students only see their own class.":r==="developer"?"Developers can always edit the website. Tick anything else they may do.":"Tick what this person is allowed to do.";
   document.getElementById("enrollWrap").hidden=r!=="student"||!can("students");
 }
 editForm.role.addEventListener("change",()=>syncRole(true));
@@ -1527,7 +1530,8 @@ function openEditUser(id,newRole){
   document.getElementById("editUserSave").textContent=u?"Save changes":"Add account";
   editForm.full_name.value=u?.full_name||"";editForm.email.value=u?.email||"";editForm.phone.value=u?.phone||"";
   // Only admins can make admins; nobody changes their own role here.
-  editForm.role.querySelector("option[value=admin]").disabled=roleOf(profile)!=="admin";
+  // Only admins can make admins or developers.
+  editForm.role.querySelectorAll("option[value=admin],option[value=developer]").forEach(o=>o.disabled=roleOf(profile)!=="admin");
   editForm.role.value=r;editForm.role.disabled=!!u&&u.id===me.id;
   permBoxes.forEach(b=>b.checked=permsOf(u||{role:r,permissions:ROLE_PRESET[r]}).includes(b.value));
   syncRole(false);
@@ -1747,7 +1751,7 @@ try{const c=JSON.parse(localStorage.getItem(SITE_CACHE)||"null");if(c)applySite(
 acctEditSite.addEventListener("click",()=>acctView==="site"?showAcct(true):startLiveEdit());
 let siteClasses=[];
 async function openSiteEditor(focusCard){
-  if(!sb||roleOf(profile)!=="admin")return;
+  if(!sb||!canEditSite())return;
   stopChat();
   acctStudent.hidden=true;acctAdmin.hidden=true;acctMessages.hidden=true;acctSite.hidden=false;acctView="site";acct.scrollTop=0;
   acctSwitch.hidden=true;acctMsgs.hidden=true;acctEditSite.textContent="Back to dashboard";
@@ -1826,7 +1830,7 @@ async function writeSite(changes,btn,msgEl){
     say("Saved. It's live on the site now.","ok");return true;
   }catch(err){
     const m=String(err.message||err);
-    say(/site_content|schema cache|does not exist/i.test(m)?"Couldn't save: the Edit site page isn't set up in Supabase yet (run site-editor-setup.sql).":/row-level security|permission/i.test(m)?"Couldn't save: only admins can change the site.":"Couldn't save: "+m,"err");return false;
+    say(/site_content|schema cache|does not exist/i.test(m)?"Couldn't save: the Edit site page isn't set up in Supabase yet (run site-editor-setup.sql).":/row-level security|permission/i.test(m)?"Couldn't save: only admins and developers can change the site.":"Couldn't save: "+m,"err");return false;
   }finally{btn.disabled=false}
 }
 async function saveSiteCard(f){
@@ -1900,7 +1904,7 @@ const liveEditable=()=>siteEls.filter(x=>!x.el.closest("dialog"));
 function liveSay(t,k){liveStatus.textContent=t;liveStatus.className="lmsg"+(t?" show ":"")+(k||"")}
 function liveMark(){const n=liveDirty.size+Object.keys(livePhotos).length;liveSave.disabled=!n;liveUndo.disabled=!n;liveSave.textContent=n?`Save changes (${n})`:"Save changes"}
 function startLiveEdit(){
-  if(!sb||roleOf(profile)!=="admin")return;
+  if(!sb||!canEditSite())return;
   closeAcct();liveOn=true;document.body.classList.add("live-edit");liveBar.hidden=false;liveSay("");
   liveEditable().forEach(({el,key})=>{
     el.contentEditable="plaintext-only";if(el.contentEditable!=="plaintext-only")el.contentEditable="true";

@@ -11,7 +11,9 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-const ROLES = ["student", "instructor", "staff", "admin"];
+const ROLES = ["student", "instructor", "staff", "developer", "admin"];
+// Only an admin can give someone these roles or change accounts that have them.
+const ADMIN_ONLY = ["admin", "developer"];
 const PERMS = ["classes", "students", "payments", "accounts", "messages"];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -47,7 +49,7 @@ Deno.serve(async (req) => {
       const email = String(body.email ?? "").trim().toLowerCase();
       if (!EMAIL.test(email)) return json({ error: "That email doesn't look right." }, 400);
       const role = ROLES.includes(body.role) ? body.role : "student";
-      if (role === "admin" && !isAdmin) return json({ error: "Only an admin can add another admin." }, 403);
+      if (ADMIN_ONLY.includes(role) && !isAdmin) return json({ error: "Only an admin can add an admin or developer." }, 403);
       const password = body.password ? String(body.password) : "";
       if (password && password.length < 8) return json({ error: "Password must be at least 8 characters." }, 400);
       if (body.class_id && !myPerms.includes("students")) return json({ error: "You don't have permission to enroll students." }, 403);
@@ -89,7 +91,7 @@ Deno.serve(async (req) => {
       const { data: target } = await admin.from("profiles").select("*").eq("id", body.user_id).single();
       if (!target) return json({ error: "Account not found." }, 404);
       const targetRole = target.role ?? (target.is_admin ? "admin" : "student");
-      if (targetRole === "admin" && !isAdmin) return json({ error: "Only an admin can change an admin's account." }, 403);
+      if (ADMIN_ONLY.includes(targetRole) && !isAdmin) return json({ error: "Only an admin can change an admin's or developer's account." }, 403);
 
       const profile: Record<string, unknown> = {};
       if (body.role !== undefined || body.permissions !== undefined) {
@@ -97,7 +99,7 @@ Deno.serve(async (req) => {
         if (body.user_id === user.id && (role !== targetRole || (role !== "admin" && JSON.stringify(cleanAccess(role, body.permissions)) !== JSON.stringify(cleanAccess(role, target.permissions))))) {
           return json({ error: "You can't change your own role or permissions. Ask another admin." }, 403);
         }
-        if (role === "admin" && !isAdmin) return json({ error: "Only an admin can make someone an admin." }, 403);
+        if (ADMIN_ONLY.includes(role) && !isAdmin) return json({ error: "Only an admin can make someone an admin or developer." }, 403);
         profile.role = role;
         profile.permissions = cleanAccess(role, body.permissions);
         profile.is_admin = role === "admin";

@@ -2,12 +2,12 @@
 -- Paste this whole file into Supabase > SQL Editor > New query, then click Run.
 -- It is safe to run more than once.
 
--- Roles: student, instructor, staff, admin.
+-- Roles: student, instructor, staff, developer, admin. Developers can also edit the website (see site-editor-setup.sql).
 -- Permissions: classes, students, payments, accounts, messages. Admins always have all of them.
 alter table public.profiles add column if not exists role text not null default 'student';
 alter table public.profiles add column if not exists permissions text[] not null default '{}';
 alter table public.profiles drop constraint if exists profiles_role_check;
-alter table public.profiles add constraint profiles_role_check check (role in ('student','instructor','staff','admin'));
+alter table public.profiles add constraint profiles_role_check check (role in ('student','instructor','staff','developer','admin'));
 alter table public.profiles drop constraint if exists profiles_permissions_check;
 alter table public.profiles add constraint profiles_permissions_check check (permissions <@ array['classes','students','payments','accounts','messages']::text[]);
 
