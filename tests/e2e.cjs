@@ -86,7 +86,7 @@ async function run(browser, base, name, viewport) {
   check(localMissing.length === 0, `no missing local files${localMissing.length ? ": " + localMissing.join(", ") : ""}`);
 
   // Screenshots for the visual check.
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({ path: path.join(OUT, `${name}-full.png`), fullPage: true });
   // Unstick the header so it doesn't cover the top of section screenshots.
   await page.addStyleTag({ content: ".header,.topbar{position:static!important}" });
@@ -163,8 +163,9 @@ async function siteEditorRun(browser, base, name, viewport) {
   await logIn(page, "admin@test.local", viewport);
   check(await page.isVisible("#acctEditSite"), "Edit site button shows for an admin");
   await page.click("#acctEditSite");
+  await page.click("#liveMore");
   await page.waitForSelector("#acctSite form[data-card=hero]");
-  check(await page.isVisible("#acctSite"), "Edit site page opens");
+  check(await page.isVisible("#acctSite"), "Schedule, FAQs & more page opens from the editor");
   check(await page.inputValue("#acctSite [name=hero_title]") === "Need a DWI Class in Waco, Texas?", "headline field starts with the current text");
   const save = async (card) => { await page.click(`#acctSite form[data-card=${card}] button[type=submit]`); await page.waitForSelector(`#acctSite form[data-card=${card}] .lmsg.show`); return page.textContent(`#acctSite form[data-card=${card}] .lmsg`); };
   await page.fill("#acctSite [name=hero_title]", "DWI Classes in Waco, Made Simple");
@@ -214,6 +215,7 @@ async function siteEditorRun(browser, base, name, viewport) {
   if (viewport.width <= 900 && await page.isVisible("#menuBtn")) await page.click("#menuBtn");
   await page.click("#loginOpen");
   await page.click("#acctEditSite");
+  await page.click("#liveMore");
   await page.waitForSelector("#acctSite form[data-card=contact]");
   await page.fill("#acctSite [name=phone]", "");
   await save("contact");
@@ -223,6 +225,67 @@ async function siteEditorRun(browser, base, name, viewport) {
   check(await page.$$eval('[data-site="phone"]', (els) => els.every((e) => e.classList.contains("ph"))), "clearing the phone brings back the placeholder");
   check(await page.$eval("#home", (h) => !h.style.getPropertyValue("--bg-img")), "Use the original photo brings back the built-in photo");
   check(errors.length === 0, `no JavaScript errors on the Edit site page${errors.length ? ": " + errors.join(" | ") : ""}`);
+  await page.close();
+}
+
+// Editing right on the page, like a website builder.
+async function liveEditorRun(browser, base, name, viewport) {
+  console.log(`\n${name} edit on the page (${viewport.width}x${viewport.height}, pretend database)`);
+  const { page, errors } = await mockPage(browser, base, viewport, mockDb());
+  page.removeAllListeners("dialog");
+  page.on("dialog", (d) => d.accept());
+  await logIn(page, "admin@test.local", viewport);
+  await page.click("#acctEditSite");
+  check(await page.isVisible("#liveBar") && !(await page.isVisible("#acct")), "Edit site opens the editor on the website itself");
+  check(await page.$$eval("[data-site][contenteditable]", (els) => els.length >= 14), "headline, contact details, TDLR and prices are outlined to edit");
+  check(await page.$$eval(".live-ctl input[type=file]", (i) => i.length === 11), "every section has a Change photo button");
+  check(await page.isDisabled("#liveSave"), "Save waits until something changes");
+
+  await page.locator("#home h1").fill("Waco's Friendliest DWI School");
+  await page.locator('.topbar [data-site="phone"]').fill("(254) 555-0123");
+  check(await page.$$eval('[data-site="phone"]', (els) => els.filter((e) => !e.closest("dialog")).every((e) => e.textContent === "(254) 555-0123")), "typing the phone once updates every copy on the page");
+  await page.locator('#services [data-site="price_education"]').fill("abc");
+  await page.locator('#contact [data-site="email"]').fill("nope");
+  check(await page.$$eval("#acctSite", () => window.__mockDb.site_content.length === 0), "nothing reaches visitors before Save");
+  await page.setInputFiles('.live-ctl[data-live-photo="services"] input[type=file]', path.join(ROOT, "Media/about-wave.jpg"));
+  check(await page.$eval("#services", (s) => s.style.getPropertyValue("--bg-img").startsWith('url("blob:')), "a new photo shows as a preview right away");
+  check(/\(5\)/.test(await page.textContent("#liveSave")), "Save button counts the unsaved changes");
+  await page.click("#liveSave");
+  await page.waitForSelector("#liveStatus.err");
+  check(/number above 0/.test(await page.textContent("#liveStatus")), "a bad price is refused on the page");
+  await page.locator('#services [data-site="price_education"]').fill("$99");
+  await page.click("#liveSave");
+  check(/valid email/.test(await page.textContent("#liveStatus")), "a bad email is refused on the page");
+  await page.locator('#contact [data-site="email"]').fill("hello@example.com");
+  await page.click("#liveSave");
+  await page.waitForSelector("#liveStatus.ok", { timeout: 10000 });
+  const saved = await page.evaluate(() => Object.fromEntries(window.__mockDb.site_content.map((r) => [r.key, r.value])));
+  check(saved.hero_title === "Waco's Friendliest DWI School" && saved.phone === "(254) 555-0123" && saved.email === "hello@example.com" && saved.price_education === 99, "Save stores the headline, phone, email and price");
+  check(/^https:\/\/mock-storage\.test\//.test(saved.photo_services || ""), "Save uploads the new photo");
+  check(await page.$$eval('[data-site="price_education"]', (els) => els.every((e) => e.textContent === "$99")) && await page.textContent("#totalAmt") === "$99.00", "saved price shows everywhere, including the enroll total");
+  check(await page.isDisabled("#liveSave"), "nothing left to save after saving");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(overflow <= 1, `no sideways scroll while editing (overflow ${overflow}px)`);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await page.locator('.topbar [data-site="email"]').click();
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(OUT, `${name}-live-edit-top.png`) });
+  await page.evaluate(() => document.getElementById("services").scrollIntoView({ behavior: "instant" }));
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(OUT, `${name}-live-edit-services.png`) });
+
+  await page.locator('#contact [data-site="office_hours"]').fill("Never");
+  await page.click("#liveUndo");
+  check(await page.textContent('#contact [data-site="office_hours"]') === "Mon–Fri, 9 am–5 pm" && await page.isDisabled("#liveSave"), "Undo changes puts back what was there");
+  await page.click('.live-ctl[data-live-photo="schedule"] [data-live-more]');
+  await page.waitForSelector("#acctSite form[data-card=schedule]");
+  check(await page.isVisible("#acctSite") && !(await page.isVisible("#liveBar")), "Edit classes opens the schedule form");
+  await page.click("#siteLiveBtn");
+  check(await page.isVisible("#liveBar"), "Edit on the page goes back to the editor");
+  await page.click("#liveExit");
+  check(!(await page.isVisible("#liveBar")) && await page.$$eval("[contenteditable], .live-ctl", (e) => e.length === 0), "Exit editor leaves a normal page");
+  check(await page.textContent("#home h1") === "Waco's Friendliest DWI School", "saved headline stays after leaving the editor");
+  check(errors.length === 0, `no JavaScript errors while editing on the page${errors.length ? ": " + errors.join(" | ") : ""}`);
   await page.close();
 }
 
@@ -236,6 +299,8 @@ async function siteEditorRun(browser, base, name, viewport) {
     await run(browser, base, "phone", { width: 390, height: 844 });
     await siteEditorRun(browser, base, "desktop", { width: 1280, height: 800 });
     await siteEditorRun(browser, base, "phone", { width: 390, height: 844 });
+    await liveEditorRun(browser, base, "desktop", { width: 1280, height: 800 });
+    await liveEditorRun(browser, base, "phone", { width: 390, height: 844 });
   } finally {
     await browser.close();
     server.close();

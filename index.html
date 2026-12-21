@@ -541,6 +541,34 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 .site-photo input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 .site-photo label.btn:focus-within{outline:3px solid var(--primary);outline-offset:2px}
 .site-photo .lmsg{font-size:.82rem;padding:6px 8px}
+.site-top{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:-10px 0 22px}
+/* live editing on the page itself */
+body.live-edit{padding-bottom:150px}
+.live-edit [data-site][contenteditable]{outline:2px dashed rgba(234,179,8,.9);outline-offset:3px;border-radius:3px;cursor:text;min-width:1.5em;display:inline-block}
+.live-edit h1[data-site][contenteditable],.live-edit p[data-site][contenteditable]{display:block}
+.live-edit [data-site][contenteditable]:hover{outline-style:solid}
+.live-edit [data-site][contenteditable]:focus{outline:3px solid var(--gold);background:rgba(234,179,8,.14)}
+.live-edit [data-site].live-dirty{outline-color:#22C55E}
+.live-edit [data-site].live-bad{outline:3px solid #DC2626}
+.live-edit .live-host{position:relative}
+.live-ctl{position:absolute;top:12px;right:12px;z-index:30;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
+.live-ctl button,.live-ctl label{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:999px;background:rgba(15,23,42,.88);color:#fff;padding:8px 14px;font:600 .85rem var(--font);cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.live-ctl button:hover,.live-ctl label:hover{background:var(--primary)}
+.live-ctl label:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.live-ctl input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.live-bar{position:fixed;left:0;right:0;bottom:0;z-index:150;background:var(--ink);color:#fff;box-shadow:0 -8px 30px rgba(0,0,0,.35);border-top:3px solid var(--gold)}
+.live-bar[hidden]{display:none}
+.live-bar .wrap{display:flex;gap:12px 18px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-block:12px}
+.live-bar p{margin:0;font-size:.92rem;flex:1 1 300px;color:#E2E8F0}
+.live-bar p b{color:var(--gold)}
+.live-bar .lmsg{display:none;margin-top:6px;padding:6px 10px}
+.live-bar .lmsg.show{display:block}
+.live-actions{display:flex;gap:8px;flex-wrap:wrap}
+.live-actions button{border:2px solid #fff;background:transparent;color:#fff;border-radius:4px;padding:8px 14px;font:600 .88rem var(--font);cursor:pointer}
+.live-actions button.solid{background:var(--gold);border-color:var(--gold);color:var(--ink)}
+.live-actions button:disabled{opacity:.45;cursor:default}
+.live-hint-sm{display:none}
+@media (max-width:560px){.live-hint{display:none}.live-hint-sm{display:inline}.live-bar .wrap{padding-block:10px;gap:8px}.live-bar p{font-size:.85rem;flex-basis:100%}.live-actions button{padding:7px 10px;font-size:.82rem}.live-ctl{top:8px;right:8px}.live-ctl button,.live-ctl label{padding:7px 11px;font-size:.8rem}}
 </style>
 </head>
 <body>
@@ -1103,6 +1131,15 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     </div>
   </main>
 </div>
+<div class="live-bar" id="liveBar" role="region" aria-label="Site editor" hidden><div class="wrap">
+  <p><b>Editing your site.</b> <span class="live-hint">Click any outlined text to change it, or use Change photo on a section. Visitors see your changes when you click Save.</span><span class="live-hint-sm">Tap outlined text to change it.</span><span class="lmsg" id="liveStatus" role="status"></span></p>
+  <div class="live-actions">
+    <button type="button" class="solid" id="liveSave" disabled>Save changes</button>
+    <button type="button" id="liveUndo" disabled>Undo changes</button>
+    <button type="button" id="liveMore">Schedule, FAQs &amp; more</button>
+    <button type="button" id="liveExit">Exit editor</button>
+  </div>
+</div></div>
 <dialog class="login-dlg" id="loginDlg" aria-labelledby="loginTitle">
   <div class="lhead">
     <h2 id="loginTitle">Log In</h2>
@@ -1249,7 +1286,7 @@ function setMode(m){
 }
 function say(t,kind){loginMsg.textContent=t;loginMsg.className="lmsg"+(t?" show":"")+(kind?" "+kind:"")}
 function openLogin(m){setMode(m||"login");loginDlg.showModal()}
-loginOpen.addEventListener("click",e=>{e.preventDefault();if(me||loginOpen.textContent==="My Account"){showAcct(isStaff());return}openLogin("login")});
+loginOpen.addEventListener("click",e=>{e.preventDefault();if(liveOn){liveLeave(()=>{stopLiveEdit();showAcct(true)});return}if(me||loginOpen.textContent==="My Account"){showAcct(isStaff());return}openLogin("login")});
 document.getElementById("loginClose").addEventListener("click",()=>loginDlg.close());
 loginDlg.addEventListener("click",e=>{if(e.target===loginDlg)loginDlg.close()});
 loginForm.querySelectorAll("[data-go]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();setMode(a.dataset.go)}));
@@ -1707,14 +1744,14 @@ async function loadSite(){
 try{const c=JSON.parse(localStorage.getItem(SITE_CACHE)||"null");if(c)applySite(c)}catch(_){}
 
 // Admin: the Edit site page
-acctEditSite.addEventListener("click",()=>acctView==="site"?showAcct(true):openSiteEditor());
+acctEditSite.addEventListener("click",()=>acctView==="site"?showAcct(true):startLiveEdit());
 let siteClasses=[];
-async function openSiteEditor(){
+async function openSiteEditor(focusCard){
   if(!sb||roleOf(profile)!=="admin")return;
   stopChat();
   acctStudent.hidden=true;acctAdmin.hidden=true;acctMessages.hidden=true;acctSite.hidden=false;acctView="site";acct.scrollTop=0;
   acctSwitch.hidden=true;acctMsgs.hidden=true;acctEditSite.textContent="Back to dashboard";
-  acctSite.innerHTML=`<h1>Edit site</h1><p class="sub">Loading…</p>`;
+  acctSite.innerHTML=`<h1>Schedule, FAQs &amp; more</h1><p class="sub">Loading…</p>`;
   const [ok,cl]=await Promise.all([loadSite(),sb.from("classes").select("*").order("id")]);
   siteClasses=cl.data||[];
   const val=k=>siteContent[k]==null?"":String(siteContent[k]);
@@ -1724,7 +1761,8 @@ async function openSiteEditor(){
       :`<label>${label}<input name="${key}" ${kind==="price"?`type="number" min="0" step="0.01" inputmode="decimal"`:kind==="email"?`type="email"`:`type="text"`} value="${esc(v)}" placeholder="${esc(kind==="price"?"Not set yet":ph)}"></label>`};
   const foot=(goto)=>`<div class="site-foot"><button class="btn" type="submit">Save</button><button class="btn btn-ghost" type="button" data-goto="${goto}">See it on the site</button><p class="lmsg" role="status"></p></div>`;
   const faqs=Array.isArray(siteContent.faqs)&&siteContent.faqs.length?siteContent.faqs:defaultFaqs();
-  acctSite.innerHTML=`<h1>Edit site</h1><p class="sub">Change the website's key details. Each Save goes live on the site right away.</p>
+  acctSite.innerHTML=`<h1>Schedule, FAQs &amp; more</h1><p class="sub">Change the website's details here, or edit right on the page. Each Save goes live on the site right away.</p>
+  <div class="site-top"><button class="btn" type="button" id="siteLiveBtn">Edit on the page <span class="arr">➜</span></button></div>
   ${ok?"":`<p class="lmsg show err">The Edit site page isn't set up in Supabase yet, so changes can't be saved. Run site-editor-setup.sql in the Supabase SQL Editor first.</p>`}
   <div class="site-ed">
     <form class="site-card" data-card="hero" novalidate><h2>Headline &amp; intro</h2><p class="hint">The big heading and text at the top of the home page.</p>${SITE_FIELDS.hero.map(field).join("")}${foot("home")}</form>
@@ -1744,6 +1782,8 @@ async function openSiteEditor(){
         ${u?`<button type="button" data-photo-reset>Use the original photo</button>`:""}<button type="button" data-goto="${id}">See it on the site</button><p class="lmsg" role="status"></p></div></div>`}).join("")}</div></section>
   </div>`;
   acctSite.querySelectorAll("form[data-card]").forEach(f=>f.addEventListener("submit",e=>{e.preventDefault();saveSiteCard(f)}));
+  document.getElementById("siteLiveBtn").addEventListener("click",startLiveEdit);
+  if(focusCard)acctSite.querySelector(`[data-card="${focusCard}"]`)?.scrollIntoView({block:"start"});
   acctSite.querySelectorAll("[data-goto]").forEach(b=>b.addEventListener("click",()=>{closeAcct();document.getElementById(b.dataset.goto)?.scrollIntoView({block:"start"})}));
   const faqBox=document.getElementById("siteFaqList"),classBox=document.getElementById("siteClassList");
   document.getElementById("siteAddFaq").addEventListener("click",()=>{faqBox.insertAdjacentHTML("beforeend",faqItem({q:"",a:""}));faqBox.lastElementChild.querySelector("input").focus()});
@@ -1823,20 +1863,26 @@ async function saveSiteCard(f){
   }
   await writeSite(changes,btn,msgEl);
 }
-// Shrinks a photo to at most 1920px wide, uploads it, and uses it as that section's background.
+// Shrinks a photo to at most 1920px wide as a JPEG, and uploads it to the site-media storage.
+async function shrinkPhoto(file){
+  const img=await createImageBitmap(file),scale=Math.min(1,1920/img.width),c=document.createElement("canvas");
+  c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,"image/jpeg",.82));
+}
+async function uploadPhotoFile(id,blob){
+  const path=`${id}-${Date.now()}.jpg`,store=sb.storage.from("site-media");
+  const {error}=await store.upload(path,blob,{contentType:"image/jpeg",cacheControl:"31536000"});
+  if(error)throw error;
+  return store.getPublicUrl(path).data.publicUrl;
+}
+// Uploads a photo from the Photos card and uses it as that section's background.
 async function uploadSitePhoto(card,file){
   const id=card.dataset.photo,msgEl=card.querySelector(".lmsg"),lbl=card.querySelector("label.btn");
   const say=(t,k)=>{msgEl.textContent=t;msgEl.className="lmsg show "+k};
   if(!/^image\/(jpeg|png|webp)$/.test(file.type))return say("Please pick a JPG, PNG or WebP photo.","err");
   say("Uploading…","");lbl.style.opacity=".6";
   try{
-    const img=await createImageBitmap(file),scale=Math.min(1,1920/img.width),c=document.createElement("canvas");
-    c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
-    const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.82));
-    const path=`${id}-${Date.now()}.jpg`,store=sb.storage.from("site-media");
-    const {error}=await store.upload(path,blob,{contentType:"image/jpeg",cacheControl:"31536000"});
-    if(error)throw error;
-    const url=store.getPublicUrl(path).data.publicUrl;
+    const url=await uploadPhotoFile(id,await shrinkPhoto(file));
     if(await writeSite({["photo_"+id]:url},card.querySelector("button"),msgEl)){
       await openSiteEditor();
       const m=acctSite.querySelector(`[data-photo="${id}"] .lmsg`);if(m){m.textContent="Saved. It's live on the site now.";m.className="lmsg show ok"}
@@ -1844,6 +1890,124 @@ async function uploadSitePhoto(card,file){
   }catch(err){say("Couldn't upload: "+(/bucket/i.test(String(err.message))?"the photo storage isn't set up in Supabase yet (run site-editor-setup.sql).":err.message||err),"err")}
   finally{lbl.style.opacity=""}
 }
+
+// Admin: edit right on the page. Outlined text can be typed over, each section gets a Change photo
+// button, and nothing reaches visitors until Save. Schedule and FAQs open the form page above.
+const liveBar=document.getElementById("liveBar"),liveSave=document.getElementById("liveSave"),liveUndo=document.getElementById("liveUndo"),liveStatus=document.getElementById("liveStatus");
+const LIVE_LINKS={schedule:["Edit classes","schedule"],faq:["Edit questions","faq"]};
+let liveOn=false,liveDirty=new Set(),livePhotos={};
+const liveEditable=()=>siteEls.filter(x=>!x.el.closest("dialog"));
+function liveSay(t,k){liveStatus.textContent=t;liveStatus.className="lmsg"+(t?" show ":"")+(k||"")}
+function liveMark(){const n=liveDirty.size+Object.keys(livePhotos).length;liveSave.disabled=!n;liveUndo.disabled=!n;liveSave.textContent=n?`Save changes (${n})`:"Save changes"}
+function startLiveEdit(){
+  if(!sb||roleOf(profile)!=="admin")return;
+  closeAcct();liveOn=true;document.body.classList.add("live-edit");liveBar.hidden=false;liveSay("");
+  liveEditable().forEach(({el,key})=>{
+    el.contentEditable="plaintext-only";if(el.contentEditable!=="plaintext-only")el.contentEditable="true";
+    el.spellcheck=true;el.setAttribute("role","textbox");el.setAttribute("aria-label","Edit "+key.replace(/_/g," "));
+  });
+  Object.entries(SITE_PHOTOS).forEach(([id,[name]])=>{
+    const sec=document.getElementById(id);if(!sec)return;
+    sec.classList.add("live-host");
+    const box=document.createElement("div");box.className="live-ctl";box.dataset.livePhoto=id;
+    const custom=livePhotos[id]?livePhotos[id]!=="reset":!!safePhoto(siteContent["photo_"+id]);
+    box.innerHTML=(LIVE_LINKS[id]?`<button type="button" data-live-more="${LIVE_LINKS[id][1]}">${LIVE_LINKS[id][0]}</button>`:"")+
+      `<label>Change photo<input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Change the ${esc(name)} photo"></label>`+
+      (custom?`<button type="button" data-live-reset>Original photo</button>`:"");
+    sec.prepend(box);
+  });
+  liveMark();
+}
+function stopLiveEdit(){
+  liveOn=false;document.body.classList.remove("live-edit");liveBar.hidden=true;
+  liveEditable().forEach(({el})=>{el.removeAttribute("contenteditable");el.removeAttribute("role");el.removeAttribute("aria-label");el.classList.remove("live-dirty","live-bad")});
+  document.querySelectorAll(".live-ctl").forEach(b=>b.remove());document.querySelectorAll(".live-host").forEach(s=>s.classList.remove("live-host"));
+}
+function liveDiscard(){
+  Object.values(livePhotos).forEach(p=>p.url&&URL.revokeObjectURL(p.url));
+  livePhotos={};liveDirty.clear();applySite(siteContent);
+  document.querySelectorAll("[data-site].live-dirty,[data-site].live-bad").forEach(el=>el.classList.remove("live-dirty","live-bad"));
+  if(liveOn){stopLiveEdit();startLiveEdit()}
+}
+// Typing in one copy of the phone, email or TDLR number updates every copy on the page.
+document.addEventListener("input",e=>{
+  const el=e.target.closest?.("[data-site][contenteditable]");if(!el||!liveOn)return;
+  const key=el.dataset.site;liveDirty.add(key);
+  liveEditable().forEach(x=>{if(x.key===key){x.el.classList.add("live-dirty");x.el.classList.remove("live-bad","ph");if(x.el!==el)x.el.textContent=el.textContent}});
+  liveSay("");liveMark();
+});
+document.addEventListener("keydown",e=>{
+  const el=e.target.closest?.("[data-site][contenteditable]");if(!el)return;
+  if(e.key==="Enter"){e.preventDefault();el.blur()}
+  if(e.key==="Escape"){el.blur()}
+});
+// Placeholders are selected on click, so typing replaces them.
+document.addEventListener("focusin",e=>{
+  const el=e.target.closest?.("[data-site][contenteditable]");if(!el||!el.classList.contains("ph"))return;
+  requestAnimationFrame(()=>{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)});
+});
+document.addEventListener("paste",e=>{
+  const el=e.target.closest?.("[data-site][contenteditable]");if(!el)return;
+  e.preventDefault();document.execCommand("insertText",false,(e.clipboardData.getData("text/plain")||"").replace(/\s+/g," "));
+});
+document.addEventListener("change",e=>{
+  const inp=e.target;if(!inp.matches?.(".live-ctl input[type=file]")||!inp.files[0])return;
+  const id=inp.closest(".live-ctl").dataset.livePhoto,file=inp.files[0];
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type))return liveSay("Please pick a JPG, PNG or WebP photo.","err");
+  if(livePhotos[id]?.url)URL.revokeObjectURL(livePhotos[id].url);
+  const url=URL.createObjectURL(file);livePhotos[id]={file,url};
+  document.getElementById(id).style.setProperty("--bg-img",`url("${url}")`);
+  liveSay("Photo shown as a preview. Click Save to put it on the site.","");liveMark();
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest?.(".live-ctl button");if(!b)return;
+  if(b.dataset.liveMore){liveLeave(()=>{stopLiveEdit();showAcct(true).then(()=>openSiteEditor(b.dataset.liveMore))});return}
+  if(b.hasAttribute("data-live-reset")){const id=b.closest(".live-ctl").dataset.livePhoto;
+    if(livePhotos[id]?.url)URL.revokeObjectURL(livePhotos[id].url);
+    livePhotos[id]="reset";document.getElementById(id).style.removeProperty("--bg-img");b.remove();
+    liveSay("Original photo shown as a preview. Click Save to keep it.","");liveMark()}
+});
+// Asks before leaving the editor with unsaved changes.
+function liveLeave(go){
+  if((liveDirty.size||Object.keys(livePhotos).length)&&!confirm("You have changes that aren't saved. Leave without saving them?"))return;
+  if(liveDirty.size||Object.keys(livePhotos).length){livePhotos={};liveDirty.clear();applySite(siteContent)}
+  go();
+}
+addEventListener("beforeunload",e=>{if(liveOn&&(liveDirty.size||Object.keys(livePhotos).length)){e.preventDefault();e.returnValue=""}});
+document.getElementById("liveUndo").addEventListener("click",()=>{if(confirm("Undo all the changes you haven't saved?")){liveDiscard();liveSay("Changes undone.","")}});
+document.getElementById("liveExit").addEventListener("click",()=>liveLeave(stopLiveEdit));
+document.getElementById("liveMore").addEventListener("click",()=>liveLeave(()=>{stopLiveEdit();showAcct(true).then(()=>openSiteEditor())}));
+liveSave.addEventListener("click",async()=>{
+  const changes={},bad=[];
+  for(const key of liveDirty){
+    const el=liveEditable().find(x=>x.key===key&&x.el.classList.contains("live-dirty"))?.el;if(!el)continue;
+    let v=el.textContent.replace(/\s+/g," ").trim();const d=siteDefault(key);
+    if(key.startsWith("price_")){v=v.replace(/[$,\s]/g,"");if(!v||/^_+$/.test(v)){changes[key]=null;continue}
+      if(sitePrice(v)==null){bad.push([key,"Prices must be a number above 0, like 100 or 349.50."]);continue}
+      changes[key]=Math.round(Number(v)*100)/100;continue}
+    if(key==="tdlr")v=v.replace(/^#\s*/,"").replace(/^_+$/,"");
+    if(key==="email"&&v&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)){bad.push([key,"Please enter a valid email, like info@example.com."]);continue}
+    changes[key]=!v||v===d.text||(key==="tdlr"&&"#"+v===d.text)?null:v;
+  }
+  if(bad.length){
+    liveEditable().forEach(x=>x.el.classList.toggle("live-bad",bad.some(([k])=>k===x.key)));
+    liveEditable().find(x=>x.key===bad[0][0])?.el.focus();
+    return liveSay(bad[0][1],"err");
+  }
+  liveSave.disabled=true;liveSay("Saving…","");
+  try{
+    for(const [id,p] of Object.entries(livePhotos)){
+      changes["photo_"+id]=p==="reset"?null:await uploadPhotoFile(id,await shrinkPhoto(p.file));
+    }
+  }catch(err){liveMark();return liveSay("Couldn't upload the photo: "+(/bucket/i.test(String(err.message))?"the photo storage isn't set up in Supabase yet.":err.message||err),"err")}
+  if(await writeSite(changes,liveSave,liveStatus)){
+    Object.values(livePhotos).forEach(p=>p.url&&URL.revokeObjectURL(p.url));
+    livePhotos={};liveDirty.clear();
+    document.querySelectorAll("[data-site].live-dirty").forEach(el=>el.classList.remove("live-dirty"));
+    stopLiveEdit();startLiveEdit();liveSay("Saved. It's live on the site now.","ok");
+  }
+  liveMark();
+});
 
 if(sb){
   sb.auth.onAuthStateChange((ev)=>{if(ev==="PASSWORD_RECOVERY")openLogin("newpass")});
